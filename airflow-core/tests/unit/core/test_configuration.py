@@ -2290,7 +2290,7 @@ def test_write_default_config_contains_generated_secrets(tmp_path, monkeypatch):
     lines = cfgpath.read_text().splitlines()
 
     assert airflow.configuration._SecretKeys.fernet_key
-    assert airflow.configuration._SecretKeys.jwt_secret_key
+    assert len(airflow.configuration._SecretKeys.jwt_secret_key) >= 64
 
     fernet_line = next(line for line in lines if line.startswith("fernet_key = "))
     jwt_secret_line = next(line for line in lines if line.startswith("jwt_secret = "))
