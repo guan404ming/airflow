@@ -176,7 +176,7 @@ Supported Formats
 -----------------
 
 - Text-like: ``.log``, ``.txt``, ``.md``, ``.json``, ``.csv``, ``.parquet``, ``.avro``
-- Multimodal: ``.png``, ``.jpg``, ``.jpeg``, ``.pdf`` when ``multi_modal=True``
+- Multimodal: ``.png``, ``.jpg``, ``.jpeg``, ``.gif``, ``.webp``, ``.pdf`` when ``multi_modal=True``
 - ``gzip``, ``bzip2``, and ``xz`` compressed text inputs are supported for
   ``.log``, ``.json``, ``.csv``, ``.txt``, and ``.md`` (``.log.gz``, ``.csv.bz2``,
   ``.json.xz``, ...).

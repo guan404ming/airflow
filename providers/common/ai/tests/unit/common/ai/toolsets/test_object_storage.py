@@ -368,6 +368,12 @@ class TestReadFile:
         with pytest.raises(ToolFailed, match=match):
             _call(ObjectStorageToolset(f"file://{storage}"), "read_file", {"path": path})
 
+    def test_refuses_a_gif_that_holds_no_null_byte(self, storage):
+        (storage / "anim.gif").write_bytes(b"GIF89a")
+
+        with pytest.raises(ToolFailed, match="gif file"):
+            _call(ObjectStorageToolset(f"file://{storage}"), "read_file", {"path": "anim.gif"})
+
     def test_refuses_a_file_over_the_read_limit(self, storage):
         with pytest.raises(ToolFailed, match="larger than the 8B"):
             _call(

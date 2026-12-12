@@ -202,6 +202,29 @@ class TestBuildFileAnalysisRequest:
         assert request.resolved_paths == [str(AIRFLOW_PNG_PATH)]
         assert "attached_as_binary=True" in request.user_content[0]
 
+    @pytest.mark.parametrize(
+        ("filename", "media_type"), [("chart.gif", "image/gif"), ("chart.webp", "image/webp")]
+    )
+    def test_multi_modal_gif_and_webp_are_attached(self, tmp_path, filename, media_type):
+        path = tmp_path / filename
+        path.write_bytes(b"image")
+
+        request = build_file_analysis_request(
+            file_path=str(path),
+            file_conn_id=None,
+            prompt="Check for anomalies",
+            multi_modal=True,
+            max_files=1,
+            max_file_size_bytes=1024,
+            max_total_size_bytes=1024,
+            max_text_chars=500,
+            sample_rows=10,
+        )
+
+        assert request.user_content[1] == BinaryContent(
+            data=b"image", media_type=media_type, identifier=str(path)
+        )
+
     def test_multimodal_required_for_image_and_pdf(self, tmp_path):
         path = tmp_path / "report.pdf"
         path.write_bytes(b"%PDF-1.7")

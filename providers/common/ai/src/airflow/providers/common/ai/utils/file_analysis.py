@@ -58,6 +58,7 @@ if TYPE_CHECKING:
 SUPPORTED_FILE_FORMATS: tuple[str, ...] = (
     "avro",
     "csv",
+    "gif",
     "jpeg",
     "jpg",
     "json",
@@ -67,10 +68,11 @@ SUPPORTED_FILE_FORMATS: tuple[str, ...] = (
     "pdf",
     "png",
     "txt",
+    "webp",
 )
 
 _TEXT_LIKE_FORMATS = frozenset({"csv", "json", "log", "avro", "parquet", "txt", "md"})
-_MULTI_MODAL_FORMATS = frozenset({"jpeg", "jpg", "pdf", "png"})
+_MULTI_MODAL_FORMATS = frozenset({"gif", "jpeg", "jpg", "pdf", "png", "webp"})
 _COMPRESSION_SUFFIXES = {
     "bz2": "bzip2",
     "gz": "gzip",
@@ -89,10 +91,12 @@ _COMPRESSION_SUPPORTED_FORMATS = frozenset({"csv", "json", "log", "txt", "md"})
 _TEXT_SAMPLE_HEAD_CHARS = 8_000
 _TEXT_SAMPLE_TAIL_CHARS = 2_000
 _MEDIA_TYPES = {
+    "gif": "image/gif",
     "jpeg": "image/jpeg",
     "jpg": "image/jpeg",
     "pdf": "application/pdf",
     "png": "image/png",
+    "webp": "image/webp",
 }
 log = logging.getLogger(__name__)
 

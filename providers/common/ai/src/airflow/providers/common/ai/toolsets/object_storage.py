@@ -107,7 +107,7 @@ _DESCRIPTIONS = {
 _MAX_OUTPUT_LINES = 2000
 _SAMPLE_ROWS = 20
 _COLUMNAR_FORMATS: tuple[Literal["parquet", "avro"], ...] = ("parquet", "avro")
-_MEDIA_FORMATS = frozenset({"jpeg", "jpg", "pdf", "png"})
+_MEDIA_FORMATS = frozenset({"gif", "jpeg", "jpg", "pdf", "png", "webp"})
 
 
 class ObjectStorageToolset(ToolPrefixMixin, AirflowToolset):
