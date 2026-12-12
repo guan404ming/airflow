@@ -168,6 +168,21 @@ class TestStripLLMOutput:
                 "SELECT 1",
                 id="single_line_fence_with_uppercase_language_tag",
             ),
+            pytest.param(
+                "Here is the query:\n```sql\nSELECT 1\n```",
+                "SELECT 1",
+                id="text_before_fence",
+            ),
+            pytest.param(
+                "```sql\nSELECT 1\n```\nThis returns one row.",
+                "SELECT 1",
+                id="text_after_fence",
+            ),
+            pytest.param(
+                "Sure. ```sql SELECT 1``` returns one row.",
+                "SELECT 1",
+                id="text_around_single_line_fence",
+            ),
         ),
     )
     def test_strip_llm_output(self, raw, expected):

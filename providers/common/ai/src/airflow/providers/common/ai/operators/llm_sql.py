@@ -208,8 +208,12 @@ class LLMSQLQueryOperator(LLMOperator):
 
     @staticmethod
     def _strip_llm_output(raw: str, *, dialect: str | None = None) -> str:
-        """Strip whitespace and markdown code fences from LLM output."""
+        """Strip whitespace, markdown code fences and any text around the first fenced block."""
         text = raw.strip()
+        if (start := text.find("```")) != -1:
+            text = text[start:]
+            if (end := text.find("```", 3)) != -1:
+                text = text[: end + 3]
         if text.startswith("```"):
             lines = text.split("\n")
             if len(lines) >= 2:
