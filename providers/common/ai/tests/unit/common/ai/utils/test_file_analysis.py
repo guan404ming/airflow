@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import builtins
+import csv
 import gzip
 import json
 from pathlib import Path
@@ -396,6 +397,27 @@ class TestBuildFileAnalysisRequest:
         assert "alpha, 1" in request.user_content
         assert "beta, 2" not in request.user_content
         assert "gamma, 3" not in request.user_content
+
+    def test_csv_field_longer_than_the_csv_module_limit_is_read(self, tmp_path):
+        field_size_limit = csv.field_size_limit()
+        path = tmp_path / "documents.csv"
+        path.write_text(f"id,body\n1,{'x' * (field_size_limit + 1)}\n", encoding="utf-8")
+
+        request = build_file_analysis_request(
+            file_path=str(path),
+            file_conn_id=None,
+            prompt="Analyze",
+            multi_modal=False,
+            max_files=1,
+            max_file_size_bytes=1024 * 1024,
+            max_total_size_bytes=1024 * 1024,
+            max_text_chars=500,
+            sample_rows=1,
+        )
+
+        assert "Header: id, body" in request.user_content
+        assert "estimated_rows=1" in request.user_content
+        assert csv.field_size_limit() == field_size_limit
 
     @pytest.mark.parametrize(
         ("csv_value", "expected_row"),

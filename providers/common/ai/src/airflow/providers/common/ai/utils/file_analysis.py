@@ -477,7 +477,12 @@ def _render_csv(
 ) -> _RenderResult:
     raw_bytes = read_bytes(path, compression=compression, max_bytes=max_content_bytes)
     decoded = _decode_text(raw_bytes)
-    reader = list(csv.reader(io.StringIO(decoded)))
+    # The byte limits already bound the content, so no field may fail the csv module's own limit.
+    field_size_limit = csv.field_size_limit(len(decoded))
+    try:
+        reader = list(csv.reader(io.StringIO(decoded)))
+    finally:
+        csv.field_size_limit(field_size_limit)
     if not reader:
         return _RenderResult(text="", estimated_rows=0, content_size_bytes=len(raw_bytes))
     header, rows = reader[0], reader[1:]
