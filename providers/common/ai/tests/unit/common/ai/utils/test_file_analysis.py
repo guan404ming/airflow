@@ -26,6 +26,7 @@ import pytest
 from pydantic_ai.messages import BinaryContent
 
 from airflow.providers.common.ai.exceptions import (
+    LLMFileAnalysisError,
     LLMFileAnalysisLimitExceededError,
     LLMFileAnalysisMultimodalRequiredError,
     LLMFileAnalysisUnsupportedFormatError,
@@ -337,6 +338,23 @@ class TestBuildFileAnalysisRequest:
 
         assert '"a": 1' in request.user_content
         assert '"b": 2' in request.user_content
+
+    def test_invalid_json_error_names_the_file(self, tmp_path):
+        path = tmp_path / "broken.json"
+        path.write_text("{oops", encoding="utf-8")
+
+        with pytest.raises(LLMFileAnalysisError, match=r"broken\.json is not valid JSON: Expecting property"):
+            build_file_analysis_request(
+                file_path=str(path),
+                file_conn_id=None,
+                prompt="Analyze",
+                multi_modal=False,
+                max_files=1,
+                max_file_size_bytes=1024,
+                max_total_size_bytes=1024,
+                max_text_chars=500,
+                sample_rows=10,
+            )
 
     @pytest.mark.enable_redact
     def test_json_holding_a_secret_that_json_escapes_is_masked(self, tmp_path, register_secret):

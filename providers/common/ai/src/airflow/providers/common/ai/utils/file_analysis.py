@@ -43,6 +43,7 @@ except ImportError:
 from pydantic_ai.messages import BinaryContent
 
 from airflow.providers.common.ai.exceptions import (
+    LLMFileAnalysisError,
     LLMFileAnalysisLimitExceededError,
     LLMFileAnalysisMultimodalRequiredError,
     LLMFileAnalysisUnsupportedFormatError,
@@ -459,7 +460,10 @@ def _render_json(
 ) -> _RenderResult:
     raw_bytes = read_bytes(path, compression=compression, max_bytes=max_content_bytes)
     decoded = _decode_text(raw_bytes)
-    document = json.loads(decoded)
+    try:
+        document = json.loads(decoded)
+    except json.JSONDecodeError as e:
+        raise LLMFileAnalysisError(f"File {path} is not valid JSON: {e}") from e
     if isinstance(document, list):
         estimated_rows = len(document)
     else:
