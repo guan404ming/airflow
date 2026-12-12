@@ -66,10 +66,11 @@ SUPPORTED_FILE_FORMATS: tuple[str, ...] = (
     "parquet",
     "pdf",
     "png",
+    "tsv",
     "txt",
 )
 
-_TEXT_LIKE_FORMATS = frozenset({"csv", "json", "log", "avro", "parquet", "txt", "md"})
+_TEXT_LIKE_FORMATS = frozenset({"csv", "tsv", "json", "log", "avro", "parquet", "txt", "md"})
 _MULTI_MODAL_FORMATS = frozenset({"jpeg", "jpg", "pdf", "png"})
 _COMPRESSION_SUFFIXES = {
     "bz2": "bzip2",
@@ -85,7 +86,7 @@ if bz2 is not None:
     _DECOMPRESSORS["bzip2"] = bz2.open
 if lzma is not None:
     _DECOMPRESSORS["xz"] = lzma.open
-_COMPRESSION_SUPPORTED_FORMATS = frozenset({"csv", "json", "log", "txt", "md"})
+_COMPRESSION_SUPPORTED_FORMATS = frozenset({"csv", "tsv", "json", "log", "txt", "md"})
 _TEXT_SAMPLE_HEAD_CHARS = 8_000
 _TEXT_SAMPLE_TAIL_CHARS = 2_000
 _MEDIA_TYPES = {
@@ -435,9 +436,13 @@ def _render_text_content(
 ) -> _RenderResult:
     if file_format == "json":
         return _render_json(path, compression=compression, max_content_bytes=max_content_bytes)
-    if file_format == "csv":
+    if file_format in ("csv", "tsv"):
         return _render_csv(
-            path, compression=compression, sample_rows=sample_rows, max_content_bytes=max_content_bytes
+            path,
+            compression=compression,
+            sample_rows=sample_rows,
+            max_content_bytes=max_content_bytes,
+            delimiter="\t" if file_format == "tsv" else ",",
         )
     if file_format == "parquet":
         return _render_parquet(path, sample_rows=sample_rows, max_content_bytes=max_content_bytes)
@@ -473,11 +478,16 @@ def _render_json(
 
 
 def _render_csv(
-    path: ObjectStoragePath, *, compression: str | None, sample_rows: int, max_content_bytes: int
+    path: ObjectStoragePath,
+    *,
+    compression: str | None,
+    sample_rows: int,
+    max_content_bytes: int,
+    delimiter: str = ",",
 ) -> _RenderResult:
     raw_bytes = read_bytes(path, compression=compression, max_bytes=max_content_bytes)
     decoded = _decode_text(raw_bytes)
-    reader = list(csv.reader(io.StringIO(decoded)))
+    reader = list(csv.reader(io.StringIO(decoded), delimiter=delimiter))
     if not reader:
         return _RenderResult(text="", estimated_rows=0, content_size_bytes=len(raw_bytes))
     header, rows = reader[0], reader[1:]

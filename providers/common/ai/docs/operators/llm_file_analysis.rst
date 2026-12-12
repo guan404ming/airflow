@@ -175,10 +175,10 @@ see :doc:`llm` for details.
 Supported Formats
 -----------------
 
-- Text-like: ``.log``, ``.txt``, ``.md``, ``.json``, ``.csv``, ``.parquet``, ``.avro``
+- Text-like: ``.log``, ``.txt``, ``.md``, ``.json``, ``.csv``, ``.tsv``, ``.parquet``, ``.avro``
 - Multimodal: ``.png``, ``.jpg``, ``.jpeg``, ``.pdf`` when ``multi_modal=True``
 - ``gzip``, ``bzip2``, and ``xz`` compressed text inputs are supported for
-  ``.log``, ``.json``, ``.csv``, ``.txt``, and ``.md`` (``.log.gz``, ``.csv.bz2``,
+  ``.log``, ``.json``, ``.csv``, ``.tsv``, ``.txt``, and ``.md`` (``.log.gz``, ``.csv.bz2``,
   ``.json.xz``, ...).
   ``bzip2`` and ``xz`` need a Python interpreter built with the ``bz2`` and
   ``lzma`` modules; otherwise those inputs raise

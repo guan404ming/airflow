@@ -397,6 +397,27 @@ class TestBuildFileAnalysisRequest:
         assert "beta, 2" not in request.user_content
         assert "gamma, 3" not in request.user_content
 
+    def test_tsv_is_split_on_tabs(self, tmp_path):
+        path = tmp_path / "metrics.tsv"
+        path.write_text("name\tvalue\nSmith, John\t1\nbeta\t2\n", encoding="utf-8")
+
+        request = build_file_analysis_request(
+            file_path=str(path),
+            file_conn_id=None,
+            prompt="Analyze",
+            multi_modal=False,
+            max_files=1,
+            max_file_size_bytes=1024,
+            max_total_size_bytes=1024,
+            max_text_chars=500,
+            sample_rows=1,
+        )
+
+        assert "Header: name, value" in request.user_content
+        assert '"Smith, John", 1' in request.user_content
+        assert "beta" not in request.user_content
+        assert "estimated_rows=2" in request.user_content
+
     @pytest.mark.parametrize(
         ("csv_value", "expected_row"),
         [
@@ -441,6 +462,8 @@ class TestFileAnalysisHelpers:
             ("notes.txt.gz", "txt", "gzip"),
             ("notes.md", "md", None),
             ("notes.md.gz", "md", "gzip"),
+            ("events.tsv", "tsv", None),
+            ("events.tsv.gz", "tsv", "gzip"),
         ],
     )
     def test_detect_file_format(self, tmp_path, filename, expected_format, expected_compression):
