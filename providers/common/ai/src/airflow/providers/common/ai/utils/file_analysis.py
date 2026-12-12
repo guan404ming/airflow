@@ -61,15 +61,17 @@ SUPPORTED_FILE_FORMATS: tuple[str, ...] = (
     "jpeg",
     "jpg",
     "json",
+    "jsonl",
     "log",
     "md",
+    "ndjson",
     "parquet",
     "pdf",
     "png",
     "txt",
 )
 
-_TEXT_LIKE_FORMATS = frozenset({"csv", "json", "log", "avro", "parquet", "txt", "md"})
+_TEXT_LIKE_FORMATS = frozenset({"csv", "json", "jsonl", "ndjson", "log", "avro", "parquet", "txt", "md"})
 _MULTI_MODAL_FORMATS = frozenset({"jpeg", "jpg", "pdf", "png"})
 _COMPRESSION_SUFFIXES = {
     "bz2": "bzip2",
@@ -85,7 +87,7 @@ if bz2 is not None:
     _DECOMPRESSORS["bzip2"] = bz2.open
 if lzma is not None:
     _DECOMPRESSORS["xz"] = lzma.open
-_COMPRESSION_SUPPORTED_FORMATS = frozenset({"csv", "json", "log", "txt", "md"})
+_COMPRESSION_SUPPORTED_FORMATS = frozenset({"csv", "json", "jsonl", "ndjson", "log", "txt", "md"})
 _TEXT_SAMPLE_HEAD_CHARS = 8_000
 _TEXT_SAMPLE_TAIL_CHARS = 2_000
 _MEDIA_TYPES = {
@@ -435,6 +437,10 @@ def _render_text_content(
 ) -> _RenderResult:
     if file_format == "json":
         return _render_json(path, compression=compression, max_content_bytes=max_content_bytes)
+    if file_format in ("jsonl", "ndjson"):
+        return _render_json_lines(
+            path, compression=compression, sample_rows=sample_rows, max_content_bytes=max_content_bytes
+        )
     if file_format == "csv":
         return _render_csv(
             path, compression=compression, sample_rows=sample_rows, max_content_bytes=max_content_bytes
@@ -468,6 +474,20 @@ def _render_json(
     return _RenderResult(
         text=_truncate_text(pretty),
         estimated_rows=estimated_rows,
+        content_size_bytes=len(raw_bytes),
+    )
+
+
+def _render_json_lines(
+    path: ObjectStoragePath, *, compression: str | None, sample_rows: int, max_content_bytes: int
+) -> _RenderResult:
+    raw_bytes = read_bytes(path, compression=compression, max_bytes=max_content_bytes)
+    lines = [line for line in _decode_text(raw_bytes).splitlines() if line.strip()]
+    payload = ["Sample rows:"]
+    payload += [dumps_masked(json.loads(line), sort_keys=True) for line in lines[:sample_rows]]
+    return _RenderResult(
+        text=_truncate_text("\n".join(payload)),
+        estimated_rows=len(lines),
         content_size_bytes=len(raw_bytes),
     )
 

@@ -175,10 +175,12 @@ see :doc:`llm` for details.
 Supported Formats
 -----------------
 
-- Text-like: ``.log``, ``.txt``, ``.md``, ``.json``, ``.csv``, ``.parquet``, ``.avro``
+- Text-like: ``.log``, ``.txt``, ``.md``, ``.json``, ``.jsonl``, ``.ndjson``, ``.csv``, ``.parquet``,
+  ``.avro``. JSON Lines files (``.jsonl``, ``.ndjson``) are sampled like CSV: the first
+  ``sample_rows`` records are sent, with the total record count.
 - Multimodal: ``.png``, ``.jpg``, ``.jpeg``, ``.pdf`` when ``multi_modal=True``
 - ``gzip``, ``bzip2``, and ``xz`` compressed text inputs are supported for
-  ``.log``, ``.json``, ``.csv``, ``.txt``, and ``.md`` (``.log.gz``, ``.csv.bz2``,
+  ``.log``, ``.json``, ``.jsonl``, ``.ndjson``, ``.csv``, ``.txt``, and ``.md`` (``.log.gz``, ``.csv.bz2``,
   ``.json.xz``, ...).
   ``bzip2`` and ``xz`` need a Python interpreter built with the ``bz2`` and
   ``lzma`` modules; otherwise those inputs raise

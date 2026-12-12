@@ -397,6 +397,26 @@ class TestBuildFileAnalysisRequest:
         assert "beta, 2" not in request.user_content
         assert "gamma, 3" not in request.user_content
 
+    def test_json_lines_sample_rows_and_row_count(self, tmp_path):
+        path = tmp_path / "events.jsonl"
+        path.write_text('{"b": 2, "a": 1}\n\n{"a": 3}\n{"a": 5}\n', encoding="utf-8")
+
+        request = build_file_analysis_request(
+            file_path=str(path),
+            file_conn_id=None,
+            prompt="Analyze",
+            multi_modal=False,
+            max_files=1,
+            max_file_size_bytes=1024,
+            max_total_size_bytes=1024,
+            max_text_chars=500,
+            sample_rows=2,
+        )
+
+        assert '{"a": 1, "b": 2}\n{"a": 3}' in request.user_content
+        assert '{"a": 5}' not in request.user_content
+        assert "estimated_rows=3" in request.user_content
+
     @pytest.mark.parametrize(
         ("csv_value", "expected_row"),
         [
@@ -441,6 +461,8 @@ class TestFileAnalysisHelpers:
             ("notes.txt.gz", "txt", "gzip"),
             ("notes.md", "md", None),
             ("notes.md.gz", "md", "gzip"),
+            ("events.jsonl", "jsonl", None),
+            ("events.ndjson.gz", "ndjson", "gzip"),
         ],
     )
     def test_detect_file_format(self, tmp_path, filename, expected_format, expected_compression):
