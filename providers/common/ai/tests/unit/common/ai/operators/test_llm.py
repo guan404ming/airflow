@@ -1413,6 +1413,17 @@ class TestLLMOperatorApproval:
         assert op.approval_notifiers == []
         assert op.approval_assigned_users == []
 
+    @pytest.mark.parametrize("approval_timeout", [timedelta(0), timedelta(seconds=-1)])
+    def test_approval_timeout_must_be_positive(self, approval_timeout):
+        with pytest.raises(ValueError, match="approval_timeout must be positive"):
+            LLMOperator(
+                task_id="t",
+                prompt="p",
+                llm_conn_id="llm",
+                require_approval=True,
+                approval_timeout=approval_timeout,
+            )
+
     def test_unknown_on_approval_timeout_raises(self):
         with pytest.raises(ValueError, match="on_approval_timeout must be"):
             LLMOperator(

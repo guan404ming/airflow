@@ -337,6 +337,8 @@ class LLMOperator(CancellableAgentRunMixin, BaseOperator, LLMApprovalMixin, Usag
                 "a decision_policy with on_uncertain='review') and a positive approval_timeout to fire. "
                 "Set both, or leave on_approval_timeout as 'fail'."
             )
+        if approval_timeout is not None and approval_timeout <= timedelta(0):
+            raise ValueError(f"approval_timeout must be positive, got {approval_timeout!r}.")
         self.require_approval = require_approval
         self.approval_timeout = approval_timeout
         self.on_approval_timeout = on_approval_timeout
