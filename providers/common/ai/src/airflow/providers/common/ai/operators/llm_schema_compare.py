@@ -214,8 +214,11 @@ class LLMSchemaCompareOperator(LLMOperator):
         """Introspect schema from a database connection via DbApiHook."""
         columns = hook.get_table_schema(table_name)
         if not columns:
-            self.log.warning("Table %r returned no columns — it may not exist.", table_name)
-            return ""
+            raise ValueError(
+                f"Table {table_name!r} returned no schema information from connection "
+                f"{hook.get_conn_id()!r}. Check that the table name is correct and the database "
+                "connection has access."
+            )
 
         col_info = format_columns_for_prompt(columns)
         parts = [f"Columns: {col_info}"]
@@ -309,17 +312,10 @@ class LLMSchemaCompareOperator(LLMOperator):
             dialect_name = getattr(hook, "dialect_name", "unknown")
             for table in self.table_names:
                 schema_text = self._introspect_db_schema(hook, table)
-                if schema_text:
-                    sections.append(f"Source: {conn_id} ({dialect_name})\nTable: {table}\n{schema_text}")
+                sections.append(f"Source: {conn_id} ({dialect_name})\nTable: {table}\n{schema_text}")
 
         for ds_config in self.data_sources:
             sections.append(self._introspect_datasource_schema(ds_config))
-
-        if not sections:
-            raise ValueError(
-                "No schema information could be retrieved from any of the configured sources. "
-                "Check that connection IDs, table names, and data source configs are correct."
-            )
 
         return "\n\n".join(sections)
 

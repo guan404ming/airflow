@@ -577,13 +577,19 @@ class TestLLMSchemaCompareOperator:
         assert "Foreign Key: (customer_id) -> customers(id)" in result
         assert "Index: idx_orders_status (status)" in result
 
-    def test_introspect_empty_table_returns_empty_string(self, db_hook):
-        op = LLMSchemaCompareOperator(**_BASE_KWARGS, db_conn_ids=["pg", "sf"], table_names=["t"])
-        db_hook.get_table_schema.return_value = []
+    def test_table_without_columns_in_one_source_fails(self, db_hook):
+        empty_hook = MagicMock(spec=DbApiHook)
+        empty_hook.get_table_schema.return_value = []
+        empty_hook.get_conn_id.return_value = "sf"
+        op = LLMSchemaCompareOperator(**_BASE_KWARGS, db_conn_ids=["pg", "sf"], table_names=["orders"])
 
-        result = op._introspect_db_schema(db_hook, "wrong_table")
-
-        assert result == ""
+        with (
+            mock.patch.object(
+                op, "_get_db_hook", autospec=True, side_effect={"pg": db_hook, "sf": empty_hook}.get
+            ),
+            pytest.raises(ValueError, match="'orders' returned no schema information from connection 'sf'"),
+        ):
+            op._build_schema_context()
 
     def test_introspect_basic_strategy_omits_constraints(self, db_hook):
         op = LLMSchemaCompareOperator(
