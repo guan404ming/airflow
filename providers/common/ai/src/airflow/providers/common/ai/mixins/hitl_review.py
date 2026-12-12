@@ -25,6 +25,7 @@ from datetime import datetime, timedelta
 from typing import TYPE_CHECKING, Any, NoReturn, Protocol
 
 from airflow.providers.common.ai.exceptions import HITLMaxIterationsError
+from airflow.providers.common.ai.mixins.approval import LLMApprovalMixin
 from airflow.providers.common.ai.utils.hitl_review import (
     HITL_FEEDBACK_PARAM,
     HITL_OPTION_APPROVE,
@@ -447,9 +448,10 @@ class HITLReviewMixin:
             # before anything slow makes the plugin refuse a second one for this round.
             answered_elsewhere = session.status == SessionStatus.PENDING_REVIEW
             chosen = event.get("chosen_options") or []
+            responder = LLMApprovalMixin._describe_responder(event)
 
             if HITL_OPTION_APPROVE in chosen:
-                self.log.info("Output approved at iteration %d.", iteration)
+                self.log.info("Output approved at iteration %d by %s.", iteration, responder)
                 if answered_elsewhere:
                     _push_session(ti, session, SessionStatus.APPROVED)
                 return self.complete_hitl_review(
@@ -459,7 +461,7 @@ class HITLReviewMixin:
             if HITL_OPTION_REJECT in chosen:
                 if answered_elsewhere:
                     _push_session(ti, session, SessionStatus.REJECTED)
-                raise HITLRejectException(f"Output rejected at iteration {iteration}.")
+                raise HITLRejectException(f"Output rejected at iteration {iteration} by {responder}.")
 
             if HITL_OPTION_REQUEST_CHANGES not in chosen:
                 raise HITLTriggerEventError(
@@ -490,7 +492,7 @@ class HITLReviewMixin:
 
             self._record_review_feedback(context, session, feedback)
             message_history = self.load_review_state(context, _read_review_state(context, state_sha256))
-            self.log.info("Feedback received (iteration %d): %s", iteration, feedback)
+            self.log.info("Feedback received from %s (iteration %d): %s", responder, iteration, feedback)
             next_session, message_history = self._regenerate_next_round(session, feedback, message_history)
             self._start_review_round(
                 context, next_session, message_history=message_history, deadline=parsed_deadline
