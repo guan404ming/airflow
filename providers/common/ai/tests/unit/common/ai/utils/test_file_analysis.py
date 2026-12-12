@@ -34,6 +34,7 @@ from airflow.providers.common.ai.utils.file_analysis import (
     _DECOMPRESSORS,
     FileAnalysisRequest,
     _infer_partitions,
+    _open_zstandard,
     _render_avro,
     _render_parquet,
     _resolve_paths,
@@ -453,7 +454,7 @@ class TestFileAnalysisHelpers:
         assert compression == expected_compression
 
     def test_detect_file_format_rejects_unsupported_compression(self, tmp_path):
-        path = tmp_path / "events.csv.zst"
+        path = tmp_path / "events.csv.snappy"
         path.write_bytes(b"content")
 
         with pytest.raises(LLMFileAnalysisUnsupportedFormatError, match="Compression"):
@@ -461,7 +462,11 @@ class TestFileAnalysisHelpers:
 
     @pytest.mark.parametrize(
         ("filename", "codec", "module_name"),
-        [("events.csv.bz2", "bzip2", "bz2"), ("events.json.xz", "xz", "lzma")],
+        [
+            ("events.csv.bz2", "bzip2", "bz2"),
+            ("events.json.xz", "xz", "lzma"),
+            ("events.log.zst", "zstd", "compression.zstd or zstandard"),
+        ],
     )
     def test_detect_file_format_without_codec_module(self, tmp_path, filename, codec, module_name):
         path = tmp_path / filename
@@ -529,6 +534,30 @@ class TestFileAnalysisHelpers:
         content = read_bytes(ObjectStoragePath(str(path)), compression=compression, max_bytes=1_024)
 
         assert content == expected
+
+    def test_read_raw_bytes_decompresses_every_zstd_frame(self, tmp_path):
+        if "zstd" not in _DECOMPRESSORS:
+            pytest.skip("No zstd decompressor in this environment")
+        zstandard = pytest.importorskip("zstandard")
+        compressor = zstandard.ZstdCompressor()
+        path = tmp_path / "events.log.zst"
+        path.write_bytes(compressor.compress(b"first\n") + compressor.compress(b"second\n"))
+
+        assert detect_file_format(ObjectStoragePath(str(path))) == ("log", "zstd")
+        content = read_bytes(ObjectStoragePath(str(path)), compression="zstd", max_bytes=1_024)
+
+        assert content == b"first\nsecond\n"
+
+    def test_zstandard_package_reads_every_zstd_frame(self, tmp_path):
+        zstandard = pytest.importorskip("zstandard")
+        compressor = zstandard.ZstdCompressor()
+        path = tmp_path / "events.log.zst"
+        path.write_bytes(compressor.compress(b"first\n") + compressor.compress(b"second\n"))
+
+        with patch.dict(_DECOMPRESSORS, {"zstd": _open_zstandard}):
+            content = read_bytes(ObjectStoragePath(str(path)), compression="zstd", max_bytes=1_024)
+
+        assert content == b"first\nsecond\n"
 
     def test_truncate_text_preserves_head_and_tail(self):
         text = "A" * 9_000 + "B" * 3_000

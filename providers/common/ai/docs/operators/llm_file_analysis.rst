@@ -177,12 +177,12 @@ Supported Formats
 
 - Text-like: ``.log``, ``.txt``, ``.md``, ``.json``, ``.csv``, ``.parquet``, ``.avro``
 - Multimodal: ``.png``, ``.jpg``, ``.jpeg``, ``.pdf`` when ``multi_modal=True``
-- ``gzip``, ``bzip2``, and ``xz`` compressed text inputs are supported for
+- ``gzip``, ``bzip2``, ``xz``, and ``zstd`` compressed text inputs are supported for
   ``.log``, ``.json``, ``.csv``, ``.txt``, and ``.md`` (``.log.gz``, ``.csv.bz2``,
-  ``.json.xz``, ...).
+  ``.json.xz``, ``.log.zst``, ...).
   ``bzip2`` and ``xz`` need a Python interpreter built with the ``bz2`` and
-  ``lzma`` modules; otherwise those inputs raise
-  ``AirflowOptionalProviderFeatureException``.
+  ``lzma`` modules, and ``zstd`` needs Python 3.14 or later or the ``zstandard`` package;
+  otherwise those inputs raise ``AirflowOptionalProviderFeatureException``.
 - Compression is not supported for ``.parquet``, ``.avro``, image, or PDF
   inputs.
 - For ``bzip2`` and ``xz``, concatenated streams are read in full, but any

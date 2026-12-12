@@ -27,7 +27,7 @@ import logging
 from bisect import insort
 from dataclasses import dataclass
 from pathlib import PurePosixPath
-from typing import TYPE_CHECKING, Any, Literal
+from typing import IO, TYPE_CHECKING, Any, Literal, cast
 
 # bz2/lzma are optional CPython extensions and may be missing from some interpreter builds
 try:
@@ -39,6 +39,17 @@ try:
     import lzma
 except ImportError:
     lzma = None  # type: ignore[assignment]
+
+# The standard library reads zstd from Python 3.14; before that the ``zstandard`` package does
+try:
+    from compression import zstd
+except ImportError:
+    zstd = None  # type: ignore[assignment]
+
+try:
+    import zstandard
+except ImportError:
+    zstandard = None  # type: ignore[assignment]
 
 from pydantic_ai.messages import BinaryContent
 
@@ -78,13 +89,24 @@ _COMPRESSION_SUFFIXES = {
     "xz": "xz",
     "zst": "zstd",
 }
-_CODEC_MODULES = {"bzip2": "bz2", "xz": "lzma"}
+_CODEC_MODULES = {"bzip2": "bz2", "xz": "lzma", "zstd": "compression.zstd or zstandard"}
+
+
+def _open_zstandard(handle: IO[bytes]) -> io.BufferedIOBase:
+    reader = zstandard.ZstdDecompressor().stream_reader(handle, read_across_frames=True)
+    return cast("io.BufferedIOBase", reader)
+
+
 _KNOWN_CODECS = frozenset({"gzip", *_CODEC_MODULES})
 _DECOMPRESSORS: dict[str, Callable[..., io.BufferedIOBase]] = {"gzip": gzip.open}
 if bz2 is not None:
     _DECOMPRESSORS["bzip2"] = bz2.open
 if lzma is not None:
     _DECOMPRESSORS["xz"] = lzma.open
+if zstd is not None:
+    _DECOMPRESSORS["zstd"] = zstd.open
+elif zstandard is not None:
+    _DECOMPRESSORS["zstd"] = _open_zstandard
 _COMPRESSION_SUPPORTED_FORMATS = frozenset({"csv", "json", "log", "txt", "md"})
 _TEXT_SAMPLE_HEAD_CHARS = 8_000
 _TEXT_SAMPLE_TAIL_CHARS = 2_000
