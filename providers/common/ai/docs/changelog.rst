@@ -36,7 +36,9 @@ Changelog
   without retrying (``"fail"``) or leave such files out (``"skip"``).
 
 .. note::
-  ``invoke_durably()`` for Strands Agents no longer returns the result of an agent that stopped at an interrupt;
+  ``invoke_durably()`` for Strands Agents no longer returns the result of an agent that stopped at an interrupt.
+  On Airflow 3.4 and later, in a ``@task`` or ``PythonOperator``, the task pauses and asks a person
+  for each interrupt's response through Required Actions, then resumes the agent with it. Elsewhere
   the task fails with ``UnsupportedToolDeferralError`` instead. The saved state is kept, so clearing
   the task with its task state kept resumes from the last pause. Earlier versions returned the
   result with its ``result.interrupts`` and deleted the saved state. Code that answered them after

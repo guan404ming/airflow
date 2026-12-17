@@ -68,6 +68,7 @@ from airflow.providers.common.ai.exceptions import DurableJournalError, Unsuppor
 from airflow.providers.common.ai.mixins.approval import (
     TOOL_APPROVAL_TIMEOUT_DENIAL,
     LLMApprovalMixin,
+    _get_request_input,
     normalize_assigned_users,
     validate_tool_approval_timeout,
 )
@@ -76,11 +77,10 @@ from airflow.providers.common.ai.utils.coroutines import run_coroutine_on_thread
 from airflow.providers.common.ai.utils.masking import dumps_masked, mask_secrets
 from airflow.providers.common.ai.utils.task_logger import get_task_logger
 from airflow.providers.common.compat.sdk import Param, get_current_context
-from airflow.providers.common.compat.version_compat import AIRFLOW_V_3_4_PLUS
 from airflow.providers.standard.operators.python import PythonOperator
 
 if TYPE_CHECKING:
-    from collections.abc import AsyncIterator, Callable, Iterable
+    from collections.abc import AsyncIterator, Iterable
     from datetime import timedelta
 
     from agents import (
@@ -98,7 +98,6 @@ if TYPE_CHECKING:
     from agents.tool_context import ToolContext
 
     from airflow.providers.common.ai.durable.journal import DurableRun, JournalStep
-    from airflow.providers.standard.utils.hitl import InputResponse
     from airflow.sdk.execution_time.hitl import HITLUser
 
 __all__ = ["run_durably", "run_durably_sync"]
@@ -412,18 +411,6 @@ def _did_not_come_back(durable_run: DurableRun, *, stopped_at_another_call: bool
     )
     durable_run.fail(error)
     raise error
-
-
-def _get_request_input() -> Callable[..., InputResponse] | None:
-    """Return the standard provider's ``request_input()``, or ``None`` where it cannot pause a task."""
-    if not AIRFLOW_V_3_4_PLUS:
-        return None
-    try:
-        # Optional: request_input() is newer than the standard provider release common.ai requires.
-        from airflow.providers.standard.operators.hitl import request_input
-    except ImportError:
-        return None
-    return request_input
 
 
 def _cannot_pause(result: RunResult, durable_run: DurableRun, reason: str) -> NoReturn:

@@ -29,7 +29,6 @@ from unittest import mock
 
 import httpx2
 import pytest
-import structlog
 
 pytest.importorskip("agents")
 
@@ -74,12 +73,10 @@ from airflow.providers.common.ai.tools.openai_agents import AirflowTools
 from airflow.providers.common.ai.utils.coroutines import run_coroutine_on_thread_loop
 from airflow.providers.standard.operators.hitl import request_input
 from airflow.sdk import DAG, BaseOperator, task
-from airflow.sdk.execution_time.comms import AwaitInputTask, CreateHITLDetailPayload, SetXCom
-from airflow.sdk.execution_time.task_runner import run
-from airflow.sdk.serde import deserialize, serialize
 from airflow.utils.state import TaskInstanceState
 
 from unit.common.ai.durable.memory_storage import MemoryStorage
+from unit.common.ai.durable.reviewer import Reviewer
 
 # run_durably_sync keeps the thread's event loop open; close it after each test.
 pytestmark = pytest.mark.usefixtures("close_thread_event_loop")
@@ -1459,60 +1456,9 @@ def _answer(option: str, reason: str = "") -> dict[str, Any]:
     }
 
 
-def _sent(mock_supervisor_comms, msg_type: type) -> list[Any]:
-    messages = (
-        call.kwargs.get("msg", call.args[0] if call.args else None)
-        for call in mock_supervisor_comms.send.call_args_list
-    )
-    return [msg for msg in messages if isinstance(msg, msg_type)]
-
-
-class _Reviewer:
-    """
-    Runs a task through the task runner and answers each Required Actions request it parks on.
-
-    A resumed run is handed the parked kwargs plus the answer, as the Core API response
-    handler hands them back, so ``PythonOperator.resume_with_input`` runs for real.
-    """
-
-    def __init__(self, create_runtime_ti, mock_supervisor_comms) -> None:
-        self.create_runtime_ti = create_runtime_ti
-        self.comms = mock_supervisor_comms
-        self.decide: Any = lambda request: _answer("Approve")
-        self.keys: list[str] = []
-        self.timeouts: list[datetime.timedelta | None] = []
-
-    @property
-    def requests(self) -> list[CreateHITLDetailPayload]:
-        return _sent(self.comms, CreateHITLDetailPayload)
-
-    def run(self, op) -> tuple[Any, BaseException | None]:
-        ti = self.create_runtime_ti(task=op)
-        state, msg, error = _run_ti(ti)
-        while isinstance(msg, AwaitInputTask):
-            parked = deserialize(msg.next_kwargs)
-            assert isinstance(parked, dict)
-            self.keys.append(parked["key"])
-            self.timeouts.append(msg.timeout)
-            resumed = self.create_runtime_ti(task=op, ti_id=ti.id)
-            resumed._ti_context_from_server.next_method = msg.next_method
-            resumed._ti_context_from_server.next_kwargs = serialize(
-                {**parked, "event": self.decide(self.requests[-1])}
-            )
-            state, msg, error = _run_ti(resumed)
-        return state, error
-
-    def returned(self) -> list[Any]:
-        return [msg.value for msg in _sent(self.comms, SetXCom) if msg.key == "return_value"]
-
-
-def _run_ti(ti) -> tuple[Any, Any, BaseException | None]:
-    return run(ti, context=ti.get_template_context(), log=structlog.get_logger())
-
-
 @pytest.fixture
 def reviewer(create_runtime_ti, mock_supervisor_comms):
-    return _Reviewer(create_runtime_ti, mock_supervisor_comms)
+    return Reviewer(create_runtime_ti, mock_supervisor_comms, lambda request: _answer("Approve"))
 
 
 def _lookup_tool(calls: list[str], needs_approval: Any = True) -> Any:

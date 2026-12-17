@@ -206,8 +206,28 @@ still succeeds and logs ``Could not delete the Strands agent's saved state``, an
 later clear that keeps task state resumes from the last pause.
 
 An agent that stops at an interrupt, which a tool or hook raises with ``interrupt()``
-to wait for a response, fails the task with ``UnsupportedToolDeferralError`` naming
-its interrupts, without retrying: nothing in the task can answer it, and a retry would
+to wait for a response, pauses the task on Airflow 3.4 or later, in a ``@task`` or
+``PythonOperator``. The agent is saved at the interrupt, and each interrupt becomes a
+request on the Required Actions page: its name is the subject and its reason the body,
+with the secrets Airflow knows masked. The task waits without holding a worker slot.
+Once a person responds, the task runs again, the agent is rebuilt at the interrupt, and
+``interrupt()`` returns the text they typed. The tools of that cycle that already
+finished do not run again, and the model is not asked again for the calls.
+
+.. code-block:: python
+
+    @tool(context=True)
+    def refund(order_id: str, tool_context: ToolContext) -> str:
+        """Refund an order."""
+        reason = f"Refund order {order_id}? Answer yes or no."
+        answer = tool_context.interrupt("Refund approval", reason=reason)
+        if answer.strip().lower() != "yes":
+            return "The refund was not approved."
+        return issue_refund(order_id)
+
+Where the task cannot pause (before Airflow 3.4, without a standard provider that has
+``request_input()``, or in another operator), the interrupt fails the task with
+``UnsupportedToolDeferralError`` naming its interrupts, without retrying: a retry would
 stop at the same place. The saved state is kept. After you change the tool or hook so
 it no longer interrupts, clearing the task with its task state kept resumes from the
 state saved at the last pause. Whatever ran after that pause runs again: every tool
@@ -220,7 +240,7 @@ saved and the agent starts from the beginning. Keep the new value fixed across t
 tries of one task instance, and different for each Dag run and map index
 (see ``session_id`` in :func:`~airflow.providers.common.ai.durable.strands.invoke_durably`),
 or instances sharing storage resume each other's state.
-To answer interrupts, call the agent yourself and handle ``result.interrupts``.
+To answer interrupts there, call the agent yourself and handle ``result.interrupts``.
 
 A retry runs some work again:
 
@@ -308,8 +328,9 @@ Pydantic AI work differently or do not apply:
 
 - Durable execution resumes from a cycle boundary rather than replaying each
   model call and tool call. See :ref:`howto/frameworks:strands-durable`.
-- There is no human review step like ``AgentOperator(enable_hitl_review=True)``,
-  and an interrupt fails the task (see :ref:`howto/frameworks:strands-durable`).
+- There is no human review step like ``AgentOperator(enable_hitl_review=True)``.
+  An interrupt in a durable run asks a person through Required Actions instead
+  (see :ref:`howto/frameworks:strands-durable`).
 
 .. _howto/frameworks:strands-install:
 

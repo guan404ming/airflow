@@ -17,6 +17,7 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import json
 import uuid
 from collections import Counter
@@ -27,7 +28,7 @@ from unittest import mock
 
 import pytest
 
-from tests_common.test_utils.version_compat import AIRFLOW_V_3_3_PLUS
+from tests_common.test_utils.version_compat import AIRFLOW_V_3_3_PLUS, AIRFLOW_V_3_4_PLUS
 
 if not AIRFLOW_V_3_3_PLUS:
     pytest.skip("task state store needs Airflow >= 3.3", allow_module_level=True)
@@ -42,11 +43,16 @@ from airflow.providers.common.ai.durable import strands as durable_strands
 from airflow.providers.common.ai.durable.strands import invoke_durably
 from airflow.providers.common.ai.exceptions import UnsupportedToolDeferralError
 from airflow.providers.common.compat.sdk import AirflowOptionalProviderFeatureException
+from airflow.sdk import DAG, task as task_decorator
+from airflow.utils.state import TaskInstanceState
 
+from unit.common.ai.durable.reviewer import Reviewer
 from unit.common.ai.durable.test_task_state_store import FakeTaskStateStore
 from unit.common.ai.tools.test_strands import _OneToolCallModel
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from strands.types.agent import AgentInput
 
 
@@ -96,6 +102,27 @@ class _ScriptedModel(_OneToolCallModel):
         yield {"messageStop": {"stopReason": "end_turn"}}
 
 
+def _build_tools(call: Callable[[str, ToolContext], str]) -> list[Any]:
+    """The three tools the scripted model asks for; each one returns what ``call`` does for its name."""
+
+    @tool(context=True)
+    def first(tool_context: ToolContext) -> str:
+        """First tool."""
+        return call("first", tool_context)
+
+    @tool(context=True)
+    def second(tool_context: ToolContext) -> str:
+        """Second tool."""
+        return call("second", tool_context)
+
+    @tool(context=True)
+    def third(tool_context: ToolContext) -> str:
+        """Third tool."""
+        return call("third", tool_context)
+
+    return [first, second, third]
+
+
 @dataclass
 class _TaskInstance:
     dag_id: str = "research"
@@ -138,23 +165,8 @@ class _Task:
                 raise _WorkerKilled
             return f"{name} done"
 
-        @tool(context=True)
-        def first(tool_context: ToolContext) -> str:
-            """First tool."""
-            return call("first", tool_context)
-
-        @tool(context=True)
-        def second(tool_context: ToolContext) -> str:
-            """Second tool."""
-            return call("second", tool_context)
-
-        @tool(context=True)
-        def third(tool_context: ToolContext) -> str:
-            """Third tool."""
-            return call("third", tool_context)
-
         def factory(**durable_kwargs: Any) -> Agent:
-            agent = Agent(model=model, tools=[first, second, third], callback_handler=None, **durable_kwargs)
+            agent = Agent(model=model, tools=_build_tools(call), callback_handler=None, **durable_kwargs)
             self.agents.append(agent)
             return agent
 
@@ -376,3 +388,144 @@ class TestInvokeDurably:
             pytest.raises(AirflowOptionalProviderFeatureException, match="Airflow 3.3"),
         ):
             task.run()
+
+
+def _respond(response: Any) -> dict[str, Any]:
+    """The answer event the Core API puts in the paused task's next_kwargs."""
+    return {
+        "chosen_options": ["Respond"],
+        "params_input": {"response": response},
+        "responded_at": datetime.datetime(2026, 12, 18, tzinfo=datetime.UTC),
+        "responded_by_user": {"id": "1", "name": "reviewer"},
+        "timedout": False,
+    }
+
+
+@pytest.fixture
+def reviewer(create_runtime_ti, mock_supervisor_comms):
+    return Reviewer(
+        create_runtime_ti, mock_supervisor_comms, lambda request: _respond(f"yes to {request.subject}")
+    )
+
+
+class _PausingTask:
+    """A ``@task`` running a durable agent whose tools in ``interrupt_in`` first wait for a person's response."""
+
+    def __init__(self, *interrupt_in: str, reason: Any = "needs a human") -> None:
+        self.storage = InMemoryStorage()
+        self.tool_calls: Counter[str] = Counter()
+        self.model_turns: list[int] = []
+        self.responses: dict[str, Any] = {}
+        self.fail_at_turn: int | None = None
+
+        def call(name: str, tool_context: ToolContext) -> str:
+            if name in interrupt_in:
+                self.responses[name] = tool_context.interrupt(f"confirm {name}", reason=reason)
+            self.tool_calls[name] += 1
+            return f"{name} done"
+
+        def factory(**durable_kwargs: Any) -> Agent:
+            model = _ScriptedModel(self.model_turns, self.fail_at_turn)
+            return Agent(model=model, tools=_build_tools(call), callback_handler=None, **durable_kwargs)
+
+        with DAG(dag_id="agent_with_interrupts"):
+
+            @task_decorator
+            def answer() -> str:
+                return str(invoke_durably(factory, "go", storage=self.storage)).strip()
+
+            self.operator = answer().operator
+
+
+@pytest.mark.skipif(not AIRFLOW_V_3_4_PLUS, reason="request_input() needs Airflow >= 3.4")
+class TestInterruptResponse:
+    def test_a_response_resumes_the_tool_without_asking_the_model_again(self, reviewer):
+        pausing = _PausingTask("first")
+
+        state, error = reviewer.run(pausing.operator)
+
+        assert (state, error) == (TaskInstanceState.SUCCESS, None)
+        assert reviewer.returned() == ["done"]
+        assert pausing.responses == {"first": "yes to confirm first"}
+        assert pausing.tool_calls == {"first": 1, "second": 1, "third": 1}
+        assert pausing.model_turns == [0, 1, 2]
+        [request] = reviewer.requests
+        assert (request.subject, request.body, request.options) == (
+            "confirm first",
+            "needs a human",
+            ["Respond"],
+        )
+        assert asyncio.run(pausing.storage.list("")) == []
+
+    def test_a_tool_that_finished_before_the_interrupt_does_not_run_again(self, reviewer):
+        pausing = _PausingTask("third")
+
+        state, error = reviewer.run(pausing.operator)
+
+        assert (state, error) == (TaskInstanceState.SUCCESS, None)
+        assert pausing.responses == {"third": "yes to confirm third"}
+        assert pausing.tool_calls == {"first": 1, "second": 1, "third": 1}
+        assert pausing.model_turns == [0, 1, 2]
+
+    @pytest.mark.parametrize(
+        "interrupt_in", [("second", "third"), ("first", "third")], ids=["one cycle", "two cycles"]
+    )
+    def test_each_interrupt_is_asked_once(self, reviewer, interrupt_in):
+        pausing = _PausingTask(*interrupt_in)
+
+        state, error = reviewer.run(pausing.operator)
+
+        assert (state, error) == (TaskInstanceState.SUCCESS, None)
+        assert [request.subject for request in reviewer.requests] == [
+            f"confirm {name}" for name in interrupt_in
+        ]
+        assert len(set(reviewer.keys)) == 2
+        assert pausing.responses == {name: f"yes to confirm {name}" for name in interrupt_in}
+        assert pausing.tool_calls == {"first": 1, "second": 1, "third": 1}
+        assert pausing.model_turns == [0, 1, 2]
+
+    def test_a_retry_after_a_response_resumes_past_the_interrupt_without_asking_again(self, reviewer):
+        pausing = _PausingTask("first")
+        pausing.fail_at_turn = 1
+        state, _ = reviewer.run(pausing.operator)
+        assert state == TaskInstanceState.FAILED
+
+        pausing.fail_at_turn = None
+        state, error = reviewer.run(pausing.operator)
+
+        assert (state, error) == (TaskInstanceState.SUCCESS, None)
+        assert len(reviewer.requests) == 1
+        assert pausing.tool_calls == {"first": 1, "second": 1, "third": 1}
+        assert pausing.model_turns == [0, 1, 1, 2]
+
+    @pytest.mark.enable_redact
+    @pytest.mark.parametrize("structured", [False, True], ids=["text", "json"])
+    def test_a_secret_in_the_reason_is_masked_for_the_reviewer(self, reviewer, registered_secret, structured):
+        reason = {"refund to": registered_secret} if structured else f"refund to {registered_secret}"
+        pausing = _PausingTask("first", reason=reason)
+
+        state, _ = reviewer.run(pausing.operator)
+
+        assert state == TaskInstanceState.SUCCESS
+        [request] = reviewer.requests
+        assert registered_secret not in request.body
+        assert ('"refund to": "***"' if structured else "refund to ***") in request.body
+
+    def test_a_response_left_empty_reaches_the_tool_as_an_empty_string(self, reviewer):
+        reviewer.decide = lambda request: _respond(None)
+        pausing = _PausingTask("first")
+
+        state, error = reviewer.run(pausing.operator)
+
+        assert (state, error) == (TaskInstanceState.SUCCESS, None)
+        assert pausing.responses == {"first": ""}
+
+    def test_without_request_input_an_interrupt_fails_the_task_keeping_the_last_pause(self, task):
+        with (
+            mock.patch.object(durable_strands, "_get_request_input", autospec=True, return_value=None),
+            pytest.raises(UnsupportedToolDeferralError, match=r"confirm third.*needs Airflow 3\.4\+"),
+        ):
+            task.run(interrupt_in=("third",))
+
+        assert task.run() == "done"
+        assert task.tool_calls == {"first": 1, "second": 2, "third": 1}

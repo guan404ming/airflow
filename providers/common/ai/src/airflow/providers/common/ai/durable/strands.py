@@ -36,19 +36,28 @@ except ImportError as e:
 
 from airflow.providers.common.ai.batch.state import compute_identity_key_for_context
 from airflow.providers.common.ai.exceptions import UnsupportedToolDeferralError
+from airflow.providers.common.ai.mixins.approval import LLMApprovalMixin, _get_request_input
 from airflow.providers.common.ai.utils.coroutines import run_coroutine_sync
+from airflow.providers.common.ai.utils.masking import dumps_masked, mask_secrets
 from airflow.providers.common.ai.utils.task_logger import get_task_logger
+from airflow.providers.common.compat.sdk import Param
 from airflow.providers.common.compat.version_compat import AIRFLOW_V_3_3_PLUS
+from airflow.providers.standard.operators.python import PythonOperator
 
 if AIRFLOW_V_3_3_PLUS:
     from airflow.providers.common.ai.durable.strands_storage import TaskStateStoreStorage
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from strands import Agent
     from strands.agent import AgentResult
     from strands.session import SessionManager
     from strands.storage import Storage
     from strands.types.agent import AgentInput
+    from strands.types.interrupt import InterruptResponseContent
+
+    from airflow.providers.standard.utils.hitl import InputResponse
 
 __all__ = ["AgentFactory", "invoke_durably"]
 
@@ -56,6 +65,9 @@ log = get_task_logger()
 
 # The key in ``agent.state`` that holds where the agent paused and for which prompt.
 _CHECKPOINT_STATE_KEY = "airflow_checkpoint"
+
+# The one option of an interrupt's Required Actions request; the response is typed into its form.
+_RESPOND = "Respond"
 
 
 class AgentFactory(Protocol):
@@ -85,10 +97,16 @@ def invoke_durably(
     on. When the task fails and Airflow retries it, the agent is rebuilt from the last
     pause, so the model calls and tool calls of the cycles before it do not run again.
     Once the agent stops for any other reason, such as its final answer or a cancellation,
-    what was saved is deleted, so clearing the task later starts the agent over. An agent
-    that stops at an interrupt fails the task instead, keeping what was saved, so clearing
-    the task with its task state kept resumes from the last pause.
+    what was saved is deleted, so clearing the task later starts the agent over.
     :ref:`howto/frameworks:strands-durable` describes what a retry runs again.
+
+    An agent that stops at an interrupt, which a tool or hook raises with ``interrupt()``, is
+    saved there and each interrupt is asked with the standard provider's ``request_input()``:
+    its name is the subject and its reason the body. The task waits in Required Actions; once
+    a person responds it resumes, the agent is rebuilt at the interrupt and ``interrupt()``
+    returns the response as text. That needs Airflow 3.4 or later and a ``@task`` or
+    ``PythonOperator``; elsewhere the interrupt fails the task, keeping what was saved at the
+    last pause.
 
     Pass a function that builds the agent, such as ``functools.partial(Agent, ...)``:
 
@@ -127,8 +145,10 @@ def invoke_durably(
         earlier tries.
     :raises ValueError: If the agent's model keeps the conversation server-side
         (``model.stateful``), since Strands drops a restored conversation for it.
-    :raises UnsupportedToolDeferralError: When the agent stops at an interrupt, which nothing
-        in the task can answer. The task fails without retrying.
+    :raises UnsupportedToolDeferralError: When the agent stops at an interrupt and the task
+        cannot pause for it: before Airflow 3.4, without a standard provider that has
+        ``request_input()``, or outside a ``@task`` or ``PythonOperator``. The task fails
+        without retrying.
     """
     context = get_current_context()
     if storage is None:
@@ -148,14 +168,19 @@ def invoke_durably(
     saved = agent.state.get(_CHECKPOINT_STATE_KEY)
     request: AgentInput | dict[str, Any]
     if isinstance(saved, dict) and saved.get("prompt") == prompt_fingerprint:
-        checkpoint = saved["checkpoint"]
-        log.info(
-            "Resuming the Strands agent from its last checkpoint",
-            session_id=session_id,
-            position=checkpoint["position"],
-            cycle=checkpoint["cycle_index"],
-        )
-        request = _build_checkpoint_resume(checkpoint)
+        if "interrupts" in saved:
+            log.info("Resuming the Strands agent at its interrupts", session_id=session_id)
+            interrupts = saved["interrupts"]
+            request = _answer_interrupts(_get_pause(context.get("task"), interrupts), session_id, interrupts)
+        else:
+            checkpoint = saved["checkpoint"]
+            log.info(
+                "Resuming the Strands agent from its last checkpoint",
+                session_id=session_id,
+                position=checkpoint["position"],
+                cycle=checkpoint["cycle_index"],
+            )
+            request = _build_checkpoint_resume(checkpoint)
     else:
         if saved is not None:
             # The agent was restored from an earlier try with a different prompt, so its
@@ -167,18 +192,19 @@ def invoke_durably(
 
     # Strands types the prompt as AgentInput, which leaves out its checkpointResume block.
     result = agent(request)
-    while result.checkpoint is not None:
-        checkpoint = result.checkpoint.to_dict()
-        # In the snapshot itself, so the conversation and the pause it belongs to are saved
-        # in one write and can never disagree.
-        agent.state.set(_CHECKPOINT_STATE_KEY, {"checkpoint": checkpoint, "prompt": prompt_fingerprint})
-        run_coroutine_sync(session_manager.save_snapshot(agent, is_latest=True))
-        log.debug("Saved a Strands checkpoint", session_id=session_id, **checkpoint)
-        result = agent(_build_checkpoint_resume(checkpoint))
-
-    if result.stop_reason == "interrupt":
-        # Before the delete below, so that clearing the task resumes from the last pause.
-        raise UnsupportedToolDeferralError(_build_interrupt_message(result))
+    while result.checkpoint is not None or result.stop_reason == "interrupt":
+        if result.checkpoint is not None:
+            checkpoint = result.checkpoint.to_dict()
+            _save_pause(session_manager, agent, {"checkpoint": checkpoint, "prompt": prompt_fingerprint})
+            log.debug("Saved a Strands checkpoint", session_id=session_id, **checkpoint)
+            result = agent(_build_checkpoint_resume(checkpoint))
+        else:
+            interrupts = [interrupt.to_dict() for interrupt in result.interrupts or ()]
+            # Before the save, so that a task that cannot pause keeps what the last pause saved.
+            request_input = _get_pause(context.get("task"), interrupts)
+            _save_pause(session_manager, agent, {"interrupts": interrupts, "prompt": prompt_fingerprint})
+            # Asking pauses the task, which then runs again from the top and resumes above.
+            result = agent(_answer_interrupts(request_input, session_id, interrupts))
 
     try:
         run_coroutine_sync(session_manager.delete_session())
@@ -205,15 +231,89 @@ def _build_agent(
     return session_manager, agent
 
 
-def _build_interrupt_message(result: AgentResult) -> str:
+def _save_pause(session_manager: SnapshotSessionManager, agent: Agent, paused: dict[str, Any]) -> None:
+    # In the snapshot itself, so the conversation and the pause it belongs to are saved
+    # in one write and can never disagree.
+    agent.state.set(_CHECKPOINT_STATE_KEY, paused)
+    run_coroutine_sync(session_manager.save_snapshot(agent, is_latest=True))
+
+
+def _get_pause(task: Any, interrupts: list[dict[str, Any]]) -> Callable[..., InputResponse]:
+    """
+    Return the ``request_input()`` that pauses the task for ``interrupts``.
+
+    :raises UnsupportedToolDeferralError: When the task cannot pause for them.
+    """
+    request_input = _get_request_input()
+    if request_input is None:
+        reason = (
+            "pausing a task for input needs Airflow 3.4+ and a standard provider that has request_input()"
+        )
+    elif not isinstance(task, PythonOperator):
+        reason = f"request_input() can pause a @task or PythonOperator, and this is a {type(task).__name__}"
+    else:
+        return request_input
     # Names only: a reason comes from the tool or hook and may carry sensitive data, and this message
     # ends up in the task log.
-    names = ", ".join(sorted({interrupt.name for interrupt in result.interrupts or ()}))
-    return (
+    names = ", ".join(sorted({interrupt["name"] for interrupt in interrupts}))
+    raise UnsupportedToolDeferralError(
         f"The agent stopped at an interrupt ({names}) to wait for a response, and invoke_durably() "
-        "cannot resume an agent that waits for one. Remove the interrupt from the tool or hook, or "
+        f"cannot pause the task for it: {reason}. Remove the interrupt from the tool or hook, or "
         "call the agent yourself and answer result.interrupts."
     )
+
+
+def _answer_interrupts(
+    request_input: Callable[..., InputResponse], session_id: str, interrupts: list[dict[str, Any]]
+) -> list[InterruptResponseContent]:
+    """
+    Return the response of a person to each interrupt the agent stopped at, as Strands resumes from them.
+
+    An interrupt is asked through ``request_input()``, which pauses the task the first time and
+    returns the answer once the task resumes.
+    """
+    responses: list[InterruptResponseContent] = []
+    for interrupt in interrupts:
+        answer = request_input(
+            subject=interrupt["name"],
+            body=_describe_reason(interrupt["reason"]),
+            options=[_RESPOND],
+            # An empty default, not None: some UI versions show a null one as "[object Object]".
+            params={
+                "response": Param(
+                    "",
+                    type=["string", "null"],
+                    description="Returned to the agent as the interrupt's response.",
+                )
+            },
+            # The id comes back the same on every resume, as the interrupt is rebuilt from the snapshot.
+            key=f"{session_id}:{interrupt['id']}",
+        )
+        log.info(
+            "Strands interrupt answered",
+            interrupt=interrupt["name"],
+            responder=LLMApprovalMixin._describe_responder(dict(answer)),
+        )
+        # A field left empty comes back as None or "", and some UI versions send the param's spec.
+        response = answer["params_input"].get("response")
+        responses.append(
+            {
+                "interruptResponse": {
+                    "interruptId": interrupt["id"],
+                    "response": response if isinstance(response, str) else "",
+                }
+            }
+        )
+    return responses
+
+
+def _describe_reason(reason: Any) -> str | None:
+    """Describe an interrupt's reason for the reviewer in Markdown, with secrets masked."""
+    if reason is None:
+        return None
+    if isinstance(reason, str):
+        return mask_secrets(reason)
+    return f"```json\n{dumps_masked(reason, indent=2)}\n```"
 
 
 def _build_fingerprint(prompt: AgentInput) -> str:

@@ -27,7 +27,7 @@ from jinja2 import TemplateError
 
 from airflow.providers.common.ai.utils.output_type import dump_output_to_json
 from airflow.providers.common.ai.utils.prompt import describe_prompt
-from airflow.providers.common.compat.version_compat import AIRFLOW_V_3_3_PLUS
+from airflow.providers.common.compat.version_compat import AIRFLOW_V_3_3_PLUS, AIRFLOW_V_3_4_PLUS
 
 if AIRFLOW_V_3_3_PLUS:
     # On Airflow 3.3+ the review parks the task in the first-class AWAITING_INPUT state instead
@@ -39,13 +39,14 @@ log = logging.getLogger(__name__)
 TOOL_APPROVAL_TIMEOUT_DENIAL = "No reviewer answered within the approval timeout, so this call was not run."
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Callable, Sequence
 
     from pydantic_ai.messages import UserContent
 
     from airflow.providers.common.compat.notifier import BaseNotifier
     from airflow.providers.common.compat.sdk import SkipMixin
     from airflow.providers.standard.exceptions import HITLRejectException
+    from airflow.providers.standard.utils.hitl import InputResponse
     from airflow.sdk import Context
     from airflow.sdk.execution_time.hitl import HITLUser
 
@@ -82,6 +83,18 @@ def _with_javascript_numbers(value: Any) -> Any:
     if isinstance(value, list):
         return [_with_javascript_numbers(item) for item in value]
     return value
+
+
+def _get_request_input() -> Callable[..., InputResponse] | None:
+    """Return the standard provider's ``request_input()``, or ``None`` where it cannot pause a task."""
+    if not AIRFLOW_V_3_4_PLUS:
+        return None
+    try:
+        # Optional: request_input() is newer than the standard provider release common.ai requires.
+        from airflow.providers.standard.operators.hitl import request_input
+    except ImportError:
+        return None
+    return request_input
 
 
 def normalize_assigned_users(value: Any, *, param: str) -> list[HITLUser]:
