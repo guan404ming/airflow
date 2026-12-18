@@ -32,17 +32,19 @@ Airflow adds these, each of which you can use without the other:
 - :func:`~airflow.providers.common.ai.tools.tracing.agent_framework_tracing` puts the
   task's identity on ADK's OpenTelemetry spans and keeps prompts and tool results out of
   them.
+- :func:`~airflow.providers.common.ai.durable.adk.run_durably` records the agent's model
+  and tool calls, so a task retry replays the ones that completed instead of making them
+  again (see :ref:`howto/frameworks:adk-durable`).
 
-This provider has no durable execution for an ADK agent: a task retry runs the agent
-again from the prompt (see :ref:`howto/frameworks:adk-retries`). If you are not tied to
-ADK, :class:`~airflow.providers.common.ai.operators.agent.AgentOperator` runs a Pydantic
-AI agent with the same toolsets, and adds durable execution and a human review step. See
+If you are not tied to ADK,
+:class:`~airflow.providers.common.ai.operators.agent.AgentOperator` runs a Pydantic AI
+agent with the same toolsets, and adds a human review step. See
 :ref:`howto/operator:agent`.
 
 .. note::
 
-    ``AirflowTools`` and ``agent_framework_tracing`` are experimental: they may change in
-    a minor release of this provider. The tool interface they build on,
+    ``AirflowTools``, ``agent_framework_tracing`` and ``run_durably`` are experimental:
+    they may change in a minor release of this provider. The tool interface they build on,
     :class:`~airflow.providers.common.ai.tools.AirflowTool` and
     :class:`~airflow.providers.common.ai.tools.ToolProvider`, is stable. See
     :ref:`howto/stability`.
@@ -577,16 +579,91 @@ The block reads the task instance from the task's context, so it works only in a
 In a script it raises ``RuntimeError: Current context was requested but no context was
 found! Are you running within an Airflow task?``.
 
+.. _howto/frameworks:adk-durable:
+
+Durable execution
+-----------------
+
+When a task that calls ``runner.run_async`` fails and Airflow retries it, the agent starts
+again from the prompt: every model call is paid for again, and every tool call happens
+again. On a task with ``retries``, run the agent with
+:func:`~airflow.providers.common.ai.durable.adk.run_durably` instead. It takes the runner
+and the arguments of ``runner.run_async``, and returns the events of the run as a list.
+This Dag runs the agent from the task example with ``run_durably``:
+
+.. exampleinclude:: /../../ai/src/airflow/providers/common/ai/example_dags/example_adk_durable.py
+    :language: python
+    :start-after: [START example_adk_durable]
+    :end-before: [END example_adk_durable]
+
+Each model call and tool call is recorded in the task instance's durable journal as it
+completes (see :doc:`../durable_execution`). On Airflow 3.3 and later the journal is kept
+in the task state store. On earlier versions, set ``[common.ai] durable_cache_path`` to
+where it is kept; without it the call raises ``ValueError: Durable execution on Airflow
+before 3.3 needs [common.ai] durable_cache_path to be set``. Outside a task there is
+nothing to replay into, and the agent runs as ``runner.run_async`` runs it.
+
+What was recorded is deleted when the agent's run succeeds, so clearing the task later
+starts over. That happens when ``run_durably`` returns, not when the task succeeds: if the
+task fails after the agent has answered, for example while writing the answer somewhere,
+the retry runs the whole agent again. Write the answer in a downstream task, so that a
+failed write retries on its own.
+
+What a retry replays
+^^^^^^^^^^^^^^^^^^^^
+
+On a retry the agent runs again from the start, and each call that asks what the failed
+try asked, in the same order, returns what it returned then. That covers the model calls
+and tool calls of the root agent and of every agent it transfers to, and an agent used
+through ``AgentTool``, which replays as one call. Recorded tool results pass through
+Airflow's secret masker before they are saved, and a replayed model call reports no token
+usage.
+
+A model call is recorded as the event the run yielded for it. When a
+``before_model_callback`` answered in the model's place, or an ``after_model_callback``
+changed the answer, the retry replays what the run went on with, and does not run those
+callbacks for that call. A tool call is recorded with its result and with what it left on
+its ``ToolContext``, such as a state change or a transfer to another agent. A replayed
+tool does not run, and neither do the ``before_tool_callback`` functions; the
+``after_tool_callback`` functions run on the recorded result as they did on the live one.
+A failure the model could correct, which an ``AirflowTools`` tool answers with
+``{"error": ...}``, is recorded and replays like any other result.
+
+From the first call that differs, that call and every call after it run live: a retry
+whose prompt, instructions, model settings, tools or output schema differ from the failed
+try's runs everything live from the first call that sees the difference.
+
+What always runs live
+^^^^^^^^^^^^^^^^^^^^^
+
+- A call that was running when the try failed, so tools that change data must still be
+  safe to repeat.
+- A tool call that raised. Once a call has failed the try on two tries in a row, though,
+  the next try asks the model again from the request that chose the call, since replaying
+  that answer would only reach the same failure.
+- A tool call whose result is not JSON data, such as a Pydantic model or a ``datetime``:
+  the journal could only hand the model a rendering of it. Return a ``dict`` of JSON
+  values, or nothing, from a tool that changes data.
+- A tool call that stopped to ask for confirmation or credentials, and a long-running
+  tool that has no result yet.
+- Every call, when the runner's session service keeps the session after the try: the
+  session holds the failed try's events, so the first model call no longer asks what it
+  asked then. Give the run a new session on every try, as the example does.
+- The calls of agents that run at the same time, such as the sub-agents of a
+  ``ParallelAgent``, from the first one that reaches the journal in another order than on
+  the failed try.
+
+A tool that requires confirmation still does not pause the task for a person; see
+:ref:`howto/frameworks:adk-confirmation`.
+
 .. _howto/frameworks:adk-retries:
 
 Retries and sessions
 --------------------
 
-When a task that runs an ADK agent fails and Airflow retries it, the agent starts again
-from the prompt: every model call is paid for again, and every tool call happens again,
-so tools that change data must be safe to repeat. Nothing in this provider records an
-ADK agent's calls for replay, as ``AgentOperator`` does for a Pydantic AI agent (see
-:doc:`../durable_execution`).
+Without ``run_durably``, when a task that runs an ADK agent fails and Airflow retries it,
+the agent starts again from the prompt: every model call is paid for again, and every tool
+call happens again, so tools that change data must be safe to repeat.
 
 ADK can keep the conversation itself. Give the runner a session service that outlives
 the task's process, and a session ID that is the same on every try of the task instance:

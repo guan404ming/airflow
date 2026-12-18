@@ -22,7 +22,8 @@
 # uv.lock resolves. No workspace package depends on the OpenAI Agents SDK, so it is not locked
 # either. Their tests are skipped everywhere else in CI. This installs one framework into the CI
 # image and runs the tests of the framework-neutral tools and their adapters, and of durable
-# execution for Strands and the OpenAI Agents SDK; the other frameworks' tests skip themselves.
+# execution for Strands, Google ADK and the OpenAI Agents SDK; the other frameworks' tests skip
+# themselves.
 # One framework per invocation, so a bad release of one cannot mask the others.
 #
 # By default every package already in the image is held at its installed version with uv's
@@ -38,6 +39,7 @@ TEST_PATHS=(
     "providers/common/ai/tests/unit/common/ai/durable/test_strands.py"
     "providers/common/ai/tests/unit/common/ai/durable/test_strands_storage.py"
     "providers/common/ai/tests/unit/common/ai/durable/test_openai_agents.py"
+    "providers/common/ai/tests/unit/common/ai/durable/test_adk.py"
 )
 
 cd "${AIRFLOW_SOURCES:-/opt/airflow}"

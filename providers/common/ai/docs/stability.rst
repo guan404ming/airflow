@@ -278,8 +278,8 @@ Everything this provider ships that is not in the table above is experimental.
        (:doc:`toolsets/logging`)
      - The capability ``AgentOperator`` applies for ``enable_tool_logging``; its constructor
        and behaviour may change.
-   * - The Strands plugin, the ADK toolset and Strands checkpoint resume
-       (:doc:`frameworks/index`)
+   * - The Strands plugin, the ADK toolset, ADK ``run_durably`` and Strands checkpoint
+       resume (:doc:`frameworks/index`)
      - Written against Strands 1.56 and ADK 2.9.1, which change often. Strands marks its
        own checkpointing experimental.
    * - The Anthropic tool runner adapter (:doc:`frameworks/anthropic`)

@@ -33,7 +33,8 @@ no ``retry_policy`` either) has nothing to replay, so it runs as before. To deci
 *whether* a failure is worth retrying, see :doc:`retry_policies`; a retried
 ``LLMBatchOperator`` re-attaches to its running batch instead (:ref:`llm-batch-reattach`). To resume a Strands Agents agent on a retry, see
 :ref:`howto/frameworks:strands-durable`; for an OpenAI Agents SDK agent, see
-:ref:`howto/frameworks:openai-agents-durable`.
+:ref:`howto/frameworks:openai-agents-durable`; for a Google ADK agent, see
+:ref:`howto/frameworks:adk-durable`.
 
 ``LlamaIndexEmbeddingOperator`` can resume too, but only with ``durable=True``: a retry
 reuses the batches of vectors an earlier attempt finished instead of embedding them again

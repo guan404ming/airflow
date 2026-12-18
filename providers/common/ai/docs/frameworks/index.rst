@@ -91,7 +91,9 @@ is Airflow's and which part stays yours.
      - ``strands-agents``
    * - Google ADK
      - The :class:`~airflow.providers.common.ai.tools.adk.AirflowTools` toolset gives an
-       ADK agent the same tools, with the same masking. Guide: :doc:`adk`.
+       ADK agent the same tools, with the same masking. ``run_durably`` adds durable
+       execution, with limits on what a retry replays
+       (:ref:`howto/frameworks:adk-durable`). Guide: :doc:`adk`.
      - You
      - ``google-adk``
    * - Anthropic SDK tool runner

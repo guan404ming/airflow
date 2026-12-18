@@ -271,7 +271,8 @@ other-framework routes get every toolset except
        retry.
      - None; install ``strands-agents``
    * - :doc:`Google ADK <frameworks/adk>`
-     - Gives an ADK agent the toolsets.
+     - Gives an ADK agent the toolsets. Run through ``run_durably``, a retry replays its
+       completed calls.
      - None; install ``google-adk``
    * - :doc:`Anthropic SDK tool runner <frameworks/anthropic>`
      - Gives a loop on the Anthropic SDK's ``tool_runner`` the toolsets.
