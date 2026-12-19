@@ -97,7 +97,9 @@ is Airflow's and which part stays yours.
    * - Anthropic SDK tool runner
      - :class:`~airflow.providers.common.ai.tools.anthropic.AirflowTools` hands the same
        tools to ``client.beta.messages.tool_runner`` and makes a tool failure the model
-       cannot fix fail the task. Guide: :doc:`anthropic`.
+       cannot fix fail the task. ``run_durably`` adds durable execution, with limits on
+       what a retry replays (:ref:`howto/frameworks:anthropic-durable`). Guide:
+       :doc:`anthropic`.
      - You
      - ``[anthropic]`` extra
    * - OpenAI Agents SDK

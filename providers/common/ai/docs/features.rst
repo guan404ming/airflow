@@ -274,7 +274,8 @@ other-framework routes get every toolset except
      - Gives an ADK agent the toolsets.
      - None; install ``google-adk``
    * - :doc:`Anthropic SDK tool runner <frameworks/anthropic>`
-     - Gives a loop on the Anthropic SDK's ``tool_runner`` the toolsets.
+     - Gives a loop on the Anthropic SDK's ``tool_runner`` the toolsets. Run through
+       ``run_durably``, a retry replays its completed calls.
      - ``anthropic``
    * - :doc:`OpenAI Agents SDK <frameworks/openai_agents>`
      - Gives an OpenAI Agents SDK agent the toolsets. Run through ``run_durably``, a retry

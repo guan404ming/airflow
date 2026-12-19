@@ -30,8 +30,8 @@ human review; see :doc:`index`.
 
 .. note::
 
-    ``AirflowTools`` is experimental: it may change in a minor release of this provider.
-    The framework-neutral tool interface it builds on is stable.
+    ``AirflowTools`` and ``run_durably`` are experimental: they may change in a minor
+    release of this provider. The framework-neutral tool interface they build on is stable.
     See :ref:`howto/stability`.
 
 Run a tool runner in a task
@@ -181,15 +181,86 @@ For an ``AsyncAnthropic`` client, use
     )
     message = await tools.run(runner)
 
+.. _howto/frameworks:anthropic-durable:
+
+Durable execution
+-----------------
+
+When a task that drives a tool runner fails and Airflow retries it, the loop starts again
+from the prompt: every model call is paid for again, and every tool call happens again. On
+a task with ``retries``, run the loop with
+:func:`~airflow.providers.common.ai.durable.anthropic.run_durably` instead, or
+``run_durably_async`` for an ``AsyncAnthropic`` client. They take the client and the
+arguments of ``client.beta.messages.tool_runner``, build the runner, and drive it as
+``tools.run`` does. This Dag runs the loop from the task example with ``run_durably``:
+
+.. exampleinclude:: /../../ai/src/airflow/providers/common/ai/example_dags/example_anthropic_durable.py
+    :language: python
+    :start-after: [START example_anthropic_durable]
+    :end-before: [END example_anthropic_durable]
+
+Each model call and function tool call is recorded in the task instance's durable
+journal as it completes (see :doc:`../durable_execution`). On Airflow 3.3 and later the
+journal is kept in the task state store. On earlier versions, set ``[common.ai]
+durable_cache_path`` to where it is kept; without it the call raises ``ValueError:
+Durable execution on Airflow before 3.3 needs [common.ai] durable_cache_path to be set``.
+Outside a task there is nothing to replay into, and the loop runs as ``tools.run`` runs
+it.
+
+What was recorded is deleted when the loop succeeds, so clearing the task later starts
+over. That happens when ``run_durably`` returns, not when the task succeeds: if the task
+fails after the model has answered, for example while writing the answer somewhere, the
+retry runs the whole loop again. Write the answer in a downstream task, so that a failed
+write retries on its own.
+
+What a retry replays
+^^^^^^^^^^^^^^^^^^^^
+
+On a retry the loop runs again from the start, and each call that asks what the failed
+try asked, in the same order, returns what it returned then. That covers the model
+calls, and the calls of ``AirflowTools`` tools and of your own ``@beta_tool`` and
+``@beta_async_tool`` functions. Recorded tool results pass through Airflow's secret
+masker before they are saved, and a replayed model call reports no token usage.
+
+A failure a tool reports to the model, which an ``AirflowTools`` tool does for a failure
+the model could correct and a function of your own does by raising ``ToolError``, is
+recorded and replays like any other result. A replayed failure does not count against
+the tool's retry limit, so the limit starts over on each try.
+
+From the first call that differs, that call and every call after it run live:
+
+- A retry whose prompt, ``system``, model, settings or tools differ from the failed try's
+  runs everything live from the first call that sees the difference.
+- When the runner reached ``max_iterations`` while the model was still calling tools,
+  replaying those answers would fail it the same way, so the retry asks the model again
+  from its last request.
+
+What always runs live
+^^^^^^^^^^^^^^^^^^^^^
+
+- A call that was running when the try failed, so tools that change data must still be
+  safe to repeat.
+- A tool call that failed the task, and one that raised anything but ``ToolError``,
+  which the runner turns into an error result for the model. Once a call has failed the
+  try on two tries in a row, though, the next try asks the model again from the request
+  that chose the call, since replaying that answer would only reach the same failure.
+- A tool call whose result is neither text nor a list of JSON content blocks.
+- Tools the runner runs without a function of yours: the SDK's toolsets and its memory
+  tool.
+- A streamed run: ``run_durably`` raises ``ValueError`` for ``stream=True``.
+
+The client's own ``middleware`` runs for the calls that reach the model, and not for a
+replayed call.
+
 Differences from ``AgentOperator``
 ----------------------------------
 
 The loop is the SDK's, so what ``AgentOperator`` builds on top of Pydantic AI does not
 apply:
 
-- A task retry runs the loop again from the start. Tools that change data must be safe
-  to repeat, because there is no step-level replay as with durable execution in
-  ``AgentOperator``.
+- A task retry runs the loop again from the start unless you run it with ``run_durably``
+  (:ref:`howto/frameworks:anthropic-durable`). Tools that change data must be safe to
+  repeat either way: a call that was running when the try failed runs again.
 - There is no human review step like ``AgentOperator(enable_hitl_review=True)``.
 - A toolset's connection ID is used as written. It is not rendered as a template, so
   pass the value rather than a Jinja expression.

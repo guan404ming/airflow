@@ -282,7 +282,7 @@ Everything this provider ships that is not in the table above is experimental.
        (:doc:`frameworks/index`)
      - Written against Strands 1.56 and ADK 2.9.1, which change often. Strands marks its
        own checkpointing experimental.
-   * - The Anthropic tool runner adapter (:doc:`frameworks/anthropic`)
+   * - The Anthropic tool runner adapter and ``run_durably`` (:doc:`frameworks/anthropic`)
      - Built on ``tool_runner``, a beta helper of the Anthropic SDK that can change between
        SDK releases.
    * - The OpenAI Agents SDK adapter, trace processor and ``run_durably``
